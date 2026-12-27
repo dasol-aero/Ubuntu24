@@ -1,0 +1,314 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+
+  yaml.lang - YAML syntax highlighting for gedit 46 (libgedit-gtksourceview-300)
+
+  Based on yaml.lang shipped with GtkSourceView
+  Copyright (C) 2013 Masood Behabadi <masood@dentcat.com>
+
+  Fixes over the stock file (Ubuntu 24.04, libgedit-gtksourceview 299.0.4):
+    - A map key can no longer start with spaces or '#' and can no longer contain ' #'.
+      Before, "  # unit: m" and "value   # note: x" were drawn as map keys.
+    - Empty quoted strings ("" and '') are closed correctly.
+      Before, they ran to the end of the line and swallowed the trailing comment.
+    - Escapes are handled: \" inside double quotes and '' inside single quotes.
+    - Block scalars accept indicators and a trailing comment (|- |+ >- |2 ...).
+      Blank lines inside a block scalar no longer end it.
+    - More YAML values are recognized: True/TRUE/yes/on..., Null/~, +1, .5, .inf, .nan, 0x1F, 0o17.
+    - Flow collections can be nested without spaces ([{...}]) and flow map keys are drawn as keys.
+    - Plain scalars inside flow collections may contain ':' (e.g. URLs).
+
+  This program is free software; you can redistribute it and/or
+  modify it under the terms of the GNU Lesser General Public
+  License as published by the Free Software Foundation; either
+  version 2.1 of the License, or (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+  Lesser General Public License for more details.
+
+  You should have received a copy of the GNU Lesser General Public License
+  along with this library; if not, see <http://www.gnu.org/licenses/>.
+
+-->
+<language id="yaml" name="YAML" section="Other" version="2.0">
+  <metadata>
+    <property name="mimetypes">application/x-yaml;application/yaml;text/x-yaml;text/yaml</property>
+    <property name="globs">*.yaml;*.yml</property>
+    <property name="line-comment-start">#</property>
+  </metadata>
+
+  <styles>
+    <style id="scalar"    name="Block literal"   map-to="def:string"/>
+    <style id="comment"   name="Comment"         map-to="def:comment"/>
+    <style id="string"    name="String"          map-to="def:string"/>
+    <style id="escape"    name="Escape"          map-to="def:special-char"/>
+    <style id="anchor"    name="Anchor"          map-to="def:identifier"/>
+    <style id="tag"       name="Tag"             map-to="def:preprocessor"/>
+    <style id="alias"     name="Alias"           map-to="def:type"/>
+    <style id="map-key"   name="Map key"         map-to="def:keyword"/>
+    <style id="directive" name="Directive"       map-to="def:shebang"/>
+    <style id="null"      name="Null"            map-to="def:special-constant"/>
+    <style id="bool"      name="Boolean"         map-to="def:boolean"/>
+    <style id="int"       name="Integer"         map-to="def:decimal"/>
+    <style id="float"     name="Floating point"  map-to="def:floating-point"/>
+  </styles>
+
+  <definitions>
+
+    <!-- Characters that may start a plain (unquoted) scalar -->
+    <define-regex id="ischar">[^-?:,\[\]\{\}#&amp;*!|&gt;'"%@`\s]</define-regex>
+
+    <!-- Characters that may come right before a value (block context, flow context) -->
+    <define-regex id="lschar">[\s\[\{,]</define-regex>
+    <define-regex id="flow-lschar">[\s\[\{,:]</define-regex>
+
+    <!-- What may follow a value in block context and in flow context -->
+    <define-regex id="block-end">(?=\s*$|\s+#)</define-regex>
+    <define-regex id="flow-end">(?=\s*[:,?\[\]\{\}]|\s+#|\s*$)</define-regex>
+
+    <!-- Value patterns -->
+    <define-regex id="null-value">(?:null|Null|NULL|~)</define-regex>
+    <define-regex id="bool-value">(?:true|True|TRUE|false|False|FALSE|yes|Yes|YES|no|No|NO|on|On|ON|off|Off|OFF)</define-regex>
+    <define-regex id="int-value">[-+]?(?:0x[0-9a-fA-F]+|0o[0-7]+|0|[1-9][0-9]*)</define-regex>
+    <define-regex id="float-value">(?:[-+]?(?:(?:[0-9]+(?:[.][0-9]*)?|[.][0-9]+)(?:[eE][-+]?[0-9]+)?|[.](?:inf|Inf|INF))|[.](?:nan|NaN|NAN))</define-regex>
+
+    <!-- Quoted keys -->
+    <define-regex id="quoted-key">"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'</define-regex>
+
+    <!-- Plain key in block context: no leading space or '#', no ' #' inside, no ': ' inside -->
+    <define-regex id="plain-key">(?:[^\s#:,'"\[\]\{\}&amp;*!|&gt;%@`]|[-?:](?=\S))(?:[^:\s]|:(?=\S)|\s+(?=[^\s#]))*?</define-regex>
+
+    <!-- Plain key in flow context: additionally stops at , [ ] { } -->
+    <define-regex id="flow-plain-key">(?:[^\s#:,'"\[\]\{\}&amp;*!|&gt;%@`]|[-?:](?=[^\s,\[\]\{\}]))(?:[^:\s,\[\]\{\}]|:(?=[^\s,\[\]\{\}])|\s+(?=[^\s#:,\[\]\{\}]))*?</define-regex>
+
+
+
+    <!-- 1. block scalar
+            "key: |", "key: >-", "key: |2  # comment" and the indented lines below it.
+            The block ends at the first non-blank line with less indentation than its first line. -->
+    <context id="scalar">
+      <start>(?&lt;=^|\s)[|&gt;](?:[1-9][-+]?|[-+][1-9]?)?(?:\s+(#.*))?$</start>
+      <include>
+        <context sub-pattern="1" where="start" style-ref="comment"/>
+        <context end-parent="true" style-ref="scalar" class-disabled="no-spell-check">
+          <start>^(?'indent'[ \t]+)(?=\S)</start>
+          <end>^(?!\%{indent@start})(?![ \t]*$)</end>
+        </context>
+        <context end-parent="true">
+          <match>^(?=\S)</match>
+        </context>
+      </include>
+    </context>
+
+
+
+    <!-- 2. node properties and aliases
+            &anchor, *alias, !tag -->
+    <context id="alias" style-ref="alias">
+      <match>(?&lt;=^|\%{lschar})\*\%{ischar}+(?=$|\s|[,\]\}])</match>
+    </context>
+
+    <context id="tag" style-ref="tag">
+      <match>(?&lt;=^|\%{lschar})!(?:\%{ischar}*)?!?\%{ischar}+(?=$|\s)</match>
+    </context>
+
+    <context id="anchor" style-ref="anchor">
+      <match>(?&lt;=^|\%{lschar})&amp;\%{ischar}+(?=$|\s)</match>
+    </context>
+
+
+
+    <!-- 3. quoted strings
+            Kept on one line, as in the stock file, so a broken quote cannot spoil the rest of the file. -->
+    <context id="double-quoted-string" end-at-line-end="true" style-ref="string" class-disabled="no-spell-check">
+      <start>(?&lt;=^|\%{flow-lschar})"</start>
+      <end>"</end>
+      <include>
+        <context id="double-quoted-escape" style-ref="escape">
+          <match>\\.</match>
+        </context>
+      </include>
+    </context>
+
+    <context id="single-quoted-string" end-at-line-end="true" style-ref="string" class-disabled="no-spell-check">
+      <start>(?&lt;=^|\%{flow-lschar})'</start>
+      <end>'(?!')</end>
+      <include>
+        <context id="single-quoted-escape" style-ref="escape">
+          <match>''</match>
+        </context>
+      </include>
+    </context>
+
+
+
+    <!-- 4. plain (unquoted) strings
+            Block context ends at ': ' or ' #'; flow context also ends at , [ ] { } -->
+    <context id="unquoted-string" end-at-line-end="true" style-ref="string" class-disabled="no-spell-check">
+      <start>(?=\%{ischar}|[-?:\]\}]\S)</start>
+      <end>(?=\s*:\s|\s*:$|\s+#)</end>
+    </context>
+
+    <context id="inline-unquoted" end-at-line-end="true" style-ref="string" class-disabled="no-spell-check">
+      <start>(?=\%{ischar}|[-?:][^\s,\[\]\{\}])</start>
+      <end>(?=\s*[,\[\]\{\}]|\s*:(?:[\s,\[\]\{\}]|$)|\s+#)</end>
+    </context>
+
+
+
+    <!-- 5. null, boolean and numbers
+            Block versions must end the line (or be followed by a comment); flow versions may be followed by , ] } -->
+    <context id="null" style-ref="null">
+      <match>(?&lt;=^|\%{lschar})\%{null-value}\%{block-end}</match>
+    </context>
+
+    <context id="inline-null" style-ref="null">
+      <match>(?&lt;=^|\%{flow-lschar})\%{null-value}\%{flow-end}</match>
+    </context>
+
+    <context id="bool" style-ref="bool">
+      <match>(?&lt;=^|\%{lschar})\%{bool-value}\%{block-end}</match>
+    </context>
+
+    <context id="inline-bool" style-ref="bool">
+      <match>(?&lt;=^|\%{flow-lschar})\%{bool-value}\%{flow-end}</match>
+    </context>
+
+    <context id="int" style-ref="int">
+      <match>(?&lt;=^|\%{lschar})\%{int-value}\%{block-end}</match>
+    </context>
+
+    <context id="inline-int" style-ref="int">
+      <match>(?&lt;=^|\%{flow-lschar})\%{int-value}\%{flow-end}</match>
+    </context>
+
+    <context id="float" style-ref="float">
+      <match>(?&lt;=^|\%{lschar})\%{float-value}\%{block-end}</match>
+    </context>
+
+    <context id="inline-float" style-ref="float">
+      <match>(?&lt;=^|\%{flow-lschar})\%{float-value}\%{flow-end}</match>
+    </context>
+
+
+
+    <!-- 6. comment -->
+    <context id="comment" style-ref="comment">
+      <match>(?&lt;=^|\s)#.*$</match>
+    </context>
+
+
+
+    <!-- 7. flow collections
+            [a, b] and {a: 1, b: 2}, nested or spread over several lines -->
+    <context id="inline-map-key">
+      <match>(?&lt;=[\{,\s])(?:(\%{quoted-key})\s*:|(\%{flow-plain-key})\s*:(?=[\s,\[\]\{\}]|$))\s*</match>
+      <include>
+        <context sub-pattern="1" style-ref="map-key"/>
+        <context sub-pattern="2" style-ref="map-key"/>
+      </include>
+    </context>
+
+    <context id="inline-sequence">
+      <start>(?&lt;=^|\%{lschar})\[</start>
+      <include>
+        <context ref="inline-sequence"/>
+        <context ref="inline-map"/>
+        <context ref="comment"/>
+        <context ref="alias"/>
+        <context ref="tag"/>
+        <context ref="anchor"/>
+        <context ref="double-quoted-string"/>
+        <context ref="single-quoted-string"/>
+        <context ref="inline-null"/>
+        <context ref="inline-bool"/>
+        <context ref="inline-int"/>
+        <context ref="inline-float"/>
+        <context ref="inline-unquoted"/>
+        <context end-parent="true">
+          <match>\]</match>
+        </context>
+      </include>
+    </context>
+
+    <context id="inline-map">
+      <start>(?&lt;=^|\%{lschar})\{</start>
+      <include>
+        <context ref="inline-map-key"/>
+        <context ref="inline-sequence"/>
+        <context ref="inline-map"/>
+        <context ref="comment"/>
+        <context ref="alias"/>
+        <context ref="tag"/>
+        <context ref="anchor"/>
+        <context ref="double-quoted-string"/>
+        <context ref="single-quoted-string"/>
+        <context ref="inline-null"/>
+        <context ref="inline-bool"/>
+        <context ref="inline-int"/>
+        <context ref="inline-float"/>
+        <context ref="inline-unquoted"/>
+        <context end-parent="true">
+          <match>\}</match>
+        </context>
+      </include>
+    </context>
+
+
+
+    <!-- 8. block collections
+            "key: value" and "- item" -->
+    <context id="map">
+      <match>(?&lt;=^|\s)(\%{quoted-key}|\%{plain-key})\s*(?::\s+|:$)</match>
+      <include>
+        <context sub-pattern="1" style-ref="map-key"/>
+      </include>
+    </context>
+
+    <context id="sequence">
+      <match>^[ \t]*-(?:[ \t]+|$)</match>
+    </context>
+
+
+
+    <!-- 9. document markers and directives -->
+    <context id="document" style-ref="comment">
+      <match>^(?:-{3}|[.]{3})(?:\s+|$)</match>
+    </context>
+
+    <context id="directive" style-ref="directive">
+      <match>^%\%{ischar}(?:\%{ischar}|\s+)*</match>
+    </context>
+
+
+
+    <!-- 10. main context
+             When two contexts match at the same position, the one listed first wins. -->
+    <context id="yaml" class="no-spell-check">
+      <include>
+        <context ref="directive"/>
+        <context ref="document"/>
+        <context ref="scalar"/>
+        <context ref="sequence"/>
+        <context ref="inline-sequence"/>
+        <context ref="inline-map"/>
+        <context ref="comment"/>
+        <context ref="null"/>
+        <context ref="bool"/>
+        <context ref="int"/>
+        <context ref="float"/>
+        <context ref="alias"/>
+        <context ref="tag"/>
+        <context ref="anchor"/>
+        <context ref="map"/>
+        <context ref="double-quoted-string"/>
+        <context ref="single-quoted-string"/>
+        <context ref="unquoted-string"/>
+      </include>
+    </context>
+
+  </definitions>
+
+</language>
